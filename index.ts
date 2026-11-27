@@ -9,6 +9,7 @@ import {
 } from "./lib/prune-tool";
 import { resolveOptions } from "./lib/config";
 import { effectiveContextLimit } from "./lib/constants";
+import { createForkPreparation, type ForkInfo, type StoredMessage } from "./lib/fork";
 import { registerCommands } from "./lib/commands";
 import { startEventPump } from "./lib/events";
 import { createLogger } from "./lib/logger";
@@ -190,6 +191,20 @@ export default Plugin.define({
       return result;
     };
 
+    const prepareFork = createForkPreparation({
+      store,
+      getSession: async (sessionID) => {
+        const response = await ctx.session.get({ sessionID });
+        const session = unwrapData<{ fork?: ForkInfo }>(response);
+        if (!session) throw new Error("session lookup returned no data");
+        return session;
+      },
+      getContext: async (sessionID) => {
+        const messages = unwrapList<StoredMessage>(await ctx.session.context({ sessionID }));
+        if (!messages) throw new Error("session context lookup returned no messages");
+        return messages;
+      },
+    });
     const handleContext = createContextHook({
       config,
       logger,
@@ -211,6 +226,9 @@ export default Plugin.define({
 
     await ctx.session.hook("context", async (event) => {
       const typed = event as unknown as SessionContextEvent;
+      // Fail closed if fork recovery cannot be validated: never silently send
+      // the uncompressed history just because an ancestor lookup failed.
+      await prepareFork(typed.sessionID);
       if (typed.model)
         lastModel.set(typed.sessionID, { providerID: typed.model.providerID, id: typed.model.id });
       await handleContext(typed);

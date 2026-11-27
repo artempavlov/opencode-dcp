@@ -232,8 +232,8 @@ async function runPump(events: Array<Record<string, unknown>>, deps: PumpHarness
   await pump;
 }
 
-test("native compaction, fork and deletion drop all DCP state", async () => {
-  // These five names are the pump's reset set. Each is a verbatim member of the
+test("native compaction and deletion drop all DCP state", async () => {
+  // These four names are the pump's reset set. Each is a verbatim member of the
   // generated server event union (packages/client/src/promise/generated/
   // types.ts); if a future bump renames one it simply stops arriving and the
   // pump would silently stop resetting, so the set is pinned here instead of
@@ -242,7 +242,6 @@ test("native compaction, fork and deletion drop all DCP state", async () => {
     "session.compaction.started",
     "session.compaction.ended",
     "session.compaction.failed",
-    "session.forked",
     "session.deleted",
   ]) {
     const deps = pumpHarness();
@@ -251,6 +250,15 @@ test("native compaction, fork and deletion drop all DCP state", async () => {
     await runPump([{ type, data: { sessionID: PUMP_SESSION } }], deps);
     assert.equal(pumpStateSurvived(deps), false, `${type} must reset DCP state`);
   }
+});
+
+test("a delayed fork event cannot erase already inherited child state", async () => {
+  const deps = pumpHarness();
+  await seedPumpState(deps);
+  const original = deps.store.peek(PUMP_SESSION);
+  await runPump([{ type: "session.forked", data: { sessionID: PUMP_SESSION, parentID: "parent" } }], deps);
+  assert.equal(deps.store.peek(PUMP_SESSION), original);
+  assert.equal(pumpStateSurvived(deps), true);
 });
 
 test("session.usage.updated feeds the tracker without resetting state", async () => {

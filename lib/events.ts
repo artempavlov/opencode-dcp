@@ -10,7 +10,7 @@ import type { TranscriptMirror } from "./transcript/mirror"
  * - `session.compaction.started|ended` -> native compaction rewrites history
  * - `session.compaction.failed`  -> started already reset; history unchanged
  * - `session.revert.committed` -> preserve summaries for the surviving prefix
- * - `session.forked`          -> new session id, parent's blocks do not apply
+ * - `session.forked`          -> inherited lazily before the first context dispatch
  * - `session.deleted`        -> drop all session state
  *
  * Every reset case also clears the session's armed manual-prune reminder
@@ -95,7 +95,6 @@ export function startEventPump(input: {
             case "session.compaction.started":
             case "session.compaction.ended":
             case "session.compaction.failed":
-            case "session.forked":
             case "session.deleted": {
               if (!sessionId) break
               store.reset(sessionId)

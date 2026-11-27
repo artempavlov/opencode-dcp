@@ -8,7 +8,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 // Opt-in integration test: real V2 runtime, isolated data, local fake provider.
-test("V2 keeps compression across tail revert, replacement, and process restart", { timeout: 90000 }, async () => {
+test("V2 keeps compression across reverts, restarts and remapped session forks", { timeout: 90000 }, async () => {
   const repo = fileURLToPath(new URL("../", import.meta.url))
   await mkdir(path.join(repo, ".tmp"), { recursive: true })
   const root = await mkdtemp(path.join(repo, ".tmp/runtime-revert-"))
@@ -36,7 +36,7 @@ test("V2 keeps compression across tail revert, replacement, and process restart"
   await writeFile(path.join(root, "config/opencode/opencode.jsonc"), JSON.stringify({
     providers: { fixture: { package: "@opencode/ai/providers/openai/chat", settings: { baseURL: `http://127.0.0.1:${endpoint.address().port}/v1`, apiKey: "fixture" }, models: { model: { limit: { context: 400000, input: 200000, output: 8192 } } } } },
     model: "fixture/model",
-    plugins: [{ package: process.env.DCP_PLUGIN_SOURCE ?? path.join(repo, "dist"), options: { maxContextLimit: "1%" } }, path.join(root, "no-title")],
+    plugins: [{ package: path.relative(path.join(root, "config/opencode"), process.env.DCP_PLUGIN_SOURCE ?? path.join(repo, "dist")), options: { maxContextLimit: "1%" } }, "../../no-title"],
     compaction: { auto: false },
     permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "prune", resource: "*", effect: "allow" }],
   }))
@@ -118,7 +118,26 @@ test("V2 keeps compression across tail revert, replacement, and process restart"
     await prompt("Fixture after restart")
     assert.ok(!JSON.stringify(calls.at(-1).messages).includes("Fixture old history"))
     assert.ok(summaryPosition(calls.at(-1).messages) >= 0)
-    console.log(JSON.stringify({ root, providerRequests: calls.length, summaryPosition: summaryPosition(after), rawHistoryPreserved: true, restartPassed: true }))
+    const parentHistory = (await api(`${route}/context`)).data
+    const fork = (await api(`${route}/fork`, {})).data
+    const forkRoute = `session/${fork.id}`
+    const forkHistory = (await api(`${forkRoute}/context`)).data
+    assert.notEqual(forkHistory[0].id, parentHistory[0].id, "host must remap copied message IDs")
+    // Restart before the first child request: inheritance cannot rely on an event.
+    await stop()
+    api = await start()
+    await api(`${forkRoute}/prompt`, { text: "Fixture fork continuation", resume: true })
+    await api(`experimental/${forkRoute}/wait`, {})
+    assert.ok(!JSON.stringify(calls.at(-1).messages).includes("Fixture old history"), "fork must inherit compressed coverage with remapped IDs")
+    assert.ok(summaryPosition(calls.at(-1).messages) >= 0)
+    assert.ok((await api(`${forkRoute}/context`)).data.some((item) => item.type === "user" && item.text === old))
+    const nested = (await api(`${forkRoute}/fork`, {})).data
+    await api(`session/${nested.id}/prompt`, { text: "Fixture nested fork", resume: true })
+    await api(`experimental/session/${nested.id}/wait`, {})
+    assert.ok(!JSON.stringify(calls.at(-1).messages).includes("Fixture old history"))
+    assert.ok(summaryPosition(calls.at(-1).messages) >= 0)
+    assert.deepEqual((await api(`${route}/context`)).data, parentHistory, "fork pruning must not mutate parent history")
+    console.log(JSON.stringify({ root, providerRequests: calls.length, summaryPosition: summaryPosition(after), rawHistoryPreserved: true, restartPassed: true, forkPassed: true, nestedForkPassed: true }))
   } catch (error) {
     console.error(stderr.slice(-4000))
     try { console.error((await readFile(path.join(root, "data/opencode/log/opencode.log"), "utf8")).split("\n").filter((line) => /failed|error/i.test(line)).slice(-12).join("\n")) } catch {}

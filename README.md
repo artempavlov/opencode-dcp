@@ -8,7 +8,7 @@ tool outputs, and nudging when context pressure crosses a budget.
 
 Requires [OpenCode V2](https://opencode.ai/v2/docs).
 
-## Fork fixes (2.0.5-fork.3)
+## Fork fixes (2.0.5-fork.4)
 
 - Committed reverts keep compression blocks for the surviving history instead
   of deleting all persisted summaries. A block that crosses the cutoff is
@@ -24,6 +24,12 @@ Requires [OpenCode V2](https://opencode.ai/v2/docs).
 - Transient `session.generate` requests, including `/goal` reviews, reuse
   saved summaries and tool-output removals without changing session state.
   Partial summaries are excluded and native overflow handling still works.
+- Session forks inherit whole saved summaries and tool-output removals, with
+  message keys remapped only after verifying the copied stored payloads.
+  Partial blocks restore surviving children; parent state is unchanged.
+  Recovery runs before the first context dispatch, including for existing empty
+  forks, missed events, nested forks and restarts. Child-owned pruning is never
+  replaced. Summaries already deleted from the parent cannot be recovered.
 
 Build and verify with `npm run typecheck`, `npm test`, `npm run build`, and
 `npm run test:runtime`. The runtime test starts an isolated V2 server and a local
