@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { createForkPreparation, forkKeyMap, inheritForkState, type StoredMessage } from "../lib/fork"
+import { createForkPreparation, forkKeyMap, inheritForkState, storedLayout, type StoredMessage } from "../lib/fork"
 import { applyCompressionBlocks } from "../lib/prune"
 import { StateStore, applyCompression } from "../lib/state/store"
 import { createSessionState, hydrateSessionState } from "../lib/state/types"
@@ -140,4 +140,55 @@ test("preparation preserves child-owned pruning and retries failed lookups", asy
   independent.state.pruneSeq = 1
   await prepare("independent")
   assert.equal(independent.state.forkSource, undefined)
+})
+
+test("legacy system positions are remapped through verified records, including interrupted reasoning", () => {
+  const originals: StoredMessage[] = [parentRows[0]!,
+    { id: "interrupted", type: "assistant", error: { type: "aborted" }, content: [{ type: "reasoning", text: "unfinished", time: { created: 1 } }] },
+    { id: "system", type: "system", text: "Copied instructions" }, parentRows[1]!]
+  const copies = originals.map((row) => ({ ...row, id: `copy-${row.id}` }))
+  const legacy = storedLayout(copies, true)!
+  const modern = storedLayout(copies, false)!
+  const old = forkKeyMap(originals, copies, boundary)
+  assert.equal(old.has("system#1"), false)
+  const keys = ["id:a", "system#1"]
+  assert.equal(forkKeyMap(originals, copies, boundary, keys, legacy).get("system#1"), "system#1")
+  assert.equal(forkKeyMap(originals, copies, boundary, keys, modern).get("system#1"), "system#2")
+  const changed = copies.map((row) => row.type === "system" ? { ...row, text: "Different instructions" } : row)
+  assert.equal(forkKeyMap(originals, changed, boundary, keys).has("system#1"), false)
+  assert.equal(forkKeyMap(originals, copies, boundary, keys, []).has("system#1"), false)
+  assert.equal(forkKeyMap(originals, copies, { type: "before", messageID: "system" }, keys).has("system#1"), false)
+})
+
+test("unknown history shapes cannot guess legacy system addresses", () => {
+  assert.equal(storedLayout([{ id: "native", type: "compaction", status: "completed" }]), undefined)
+  assert.equal(storedLayout([{ id: "opaque", type: "assistant", content: [{ type: "reasoning", text: "", state: { opaque: true } }] }]), undefined)
+})
+
+test("upgrade a fork.4 partial import only if the child still has exactly the imported edits", async () => {
+  const h = harness()
+  const { parent, block } = fixture()
+  const originals = [parentRows[0]!, { id: "system", type: "system", text: "instructions" }, parentRows[1]!]
+  const copies = originals.map((row) => ({ ...row, id: `copy-${row.id}` }))
+  block(["id:a", "system#1"], "Full summary", [1])
+  h.saved.set("session/parent", parent)
+  const old = inheritForkState(parent, "child", forkKeyMap(originals, copies, boundary))
+  delete old.forkVersion
+  assert.deepEqual(old.activeBlockIds, [1])
+  h.saved.set("session/child", old)
+  const deps = { store: h.store,
+    async getSession() { return { fork: { sessionID: "parent", boundary } } },
+    async getContext(id: string) { return id === "parent" ? originals : copies },
+  }
+  await createForkPreparation(deps)("child", storedLayout(copies)!)
+  assert.deepEqual(h.store.peek("child")!.state.activeBlockIds, [2])
+  assert.equal(h.store.peek("child")!.state.forkVersion, 2)
+  const edited = structuredClone(old)
+  edited.sessionId = "edited"
+  edited.pruneSeq++
+  h.saved.set("session/edited", edited)
+  await createForkPreparation(deps)("edited", storedLayout(copies)!)
+  assert.deepEqual(h.store.peek("edited")!.state.activeBlockIds, [1])
+  assert.equal(h.store.peek("edited")!.state.forkVersion, undefined)
+  assert.deepEqual(h.saved.get("session/parent"), parent)
 })

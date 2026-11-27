@@ -68,6 +68,10 @@ Publishing is npm OIDC trusted publishing (no `NPM_TOKEN` secret); auth/provenan
   summaries. Resolve nested forks on detached ancestor snapshots. Persist
   `forkSource` to prevent re-importing parent edits after child reverts, and
   never reset a child on a delayed `session.forked` event.
+  Legacy system records have positional keys: preserve them through the narrow
+  stored layout projection, verified against the live child wire when present.
+  Do not guess addresses for unsupported history shapes. Upgrade fork.4 imports
+  only if child edits still exactly match the old inheritance result.
 - Dedup/error-purge runs at compression time specifically so idle sessions keep a stable prompt-cache prefix — don't introduce mid-transcript rewrites outside compression.
 - Boundary IDs (`m0001…` messages, `b1…` blocks, `<dcp-message-id>` tags) are environment-injected addressing metadata, never model output. They are a **per-dispatch projection** of the visible transcript (`RefRegistry.project`), dense from `m0001` and strictly ascending in transcript order — the model is told to rely on that ordering, so any future change that lets `mNNNN` wrap, reuse a slot below a live one, or grow monotonically across a session reintroduces the `startId m0006 appears after endId m0129` failure mode (9 of 26 prunes died on it in production). `release()` must not rewind `next` to the lowest free index.
 - Media is never billed as text. `measurePartChars` charges inline `data:` URIs and `MediaPart`→`Asset`→`Source` payloads a flat per-kind allowance (`MEDIA_TOKEN_ALLOWANCE`); the payload bytes are not characters the provider charges per-4. A 4 MB inline PNG was measured at 1,007,171 tokens (96% of a 1M window) before this, against a real 119k. `ArrayBuffer.isView` short-circuits for the same reason — `Object.values` over a `Uint8Array` allocates per byte.

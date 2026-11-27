@@ -48,6 +48,7 @@ export interface SessionState {
   sessionId: string
   /** Completed inheritance; do not re-import parent edits after child reverts. */
   forkSource?: string
+  forkVersion?: number
   refs: RefRegistryJson
   prunedTools: PrunedTools
   blocks: Record<string, CompressionBlock>
@@ -88,6 +89,7 @@ export function hydrateSessionState(json: unknown, sessionId: string): SessionSt
   if (typeof json !== "object" || json === null) return base
   const raw = json as Record<string, unknown>
   if (typeof raw.forkSource === "string") base.forkSource = raw.forkSource
+  if (typeof raw.forkVersion === "number") base.forkVersion = raw.forkVersion
   if (raw.refs && typeof raw.refs === "object") base.refs = raw.refs as RefRegistryJson
   if (raw.prunedTools && typeof raw.prunedTools === "object") {
     for (const [key, value] of Object.entries(raw.prunedTools as Record<string, unknown>)) {

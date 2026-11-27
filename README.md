@@ -8,7 +8,7 @@ tool outputs, and nudging when context pressure crosses a budget.
 
 Requires [OpenCode V2](https://opencode.ai/v2/docs).
 
-## Fork fixes (2.0.5-fork.4)
+## Fork fixes (2.0.5-fork.5)
 
 - Committed reverts keep compression blocks for the surviving history instead
   of deleting all persisted summaries. A block that crosses the cutoff is
@@ -30,6 +30,11 @@ Requires [OpenCode V2](https://opencode.ai/v2/docs).
   Recovery runs before the first context dispatch, including for existing empty
   forks, missed events, nested forks and restarts. Child-owned pruning is never
   replaced. Summaries already deleted from the parent cannot be recovered.
+- Legacy positional `system#N` coverage is remapped through verified copied
+  system records. The address-only layout handles both interrupted-reasoning
+  behaviors used by V2; unknown history shapes disable positional inheritance.
+  Partial imports from fork.4 can be upgraded only while their edits still
+  exactly match the original import.
 
 Build and verify with `npm run typecheck`, `npm test`, `npm run build`, and
 `npm run test:runtime`. The runtime test starts an isolated V2 server and a local

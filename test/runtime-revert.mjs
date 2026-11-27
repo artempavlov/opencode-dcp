@@ -13,13 +13,17 @@ test("V2 keeps compression across reverts, restarts and remapped session forks",
   await mkdir(path.join(repo, ".tmp"), { recursive: true })
   const root = await mkdtemp(path.join(repo, ".tmp/runtime-revert-"))
   const calls = []
+  let foldNext = false
   const endpoint = createServer(async (request, response) => {
     let text = ""
     for await (const chunk of request) text += chunk
     calls.push(JSON.parse(text))
-    const first = calls.length === 1
-    const delta = first ? { role: "assistant", tool_calls: [{ index: 0, id: "call_prune", type: "function", function: {
-      name: "prune", arguments: JSON.stringify({ topic: "fixture", content: [{ startId: "m0001", endId: "m0001", summary: "Safe retained fixture summary." }] }),
+    const fold = foldNext
+    foldNext = false
+    const first = calls.length === 1 || fold
+    const lastBoundary = [...JSON.stringify(calls.at(-1).messages).matchAll(/<dcp-message-id>(m\d+)<\/dcp-message-id>/g)].at(-1)?.[1]
+    const delta = first ? { role: "assistant", tool_calls: [{ index: 0, id: `call_prune_${calls.length}`, type: "function", function: {
+      name: "prune", arguments: JSON.stringify({ topic: "fixture", content: [{ startId: fold ? "b1" : "m0001", endId: fold ? lastBoundary : "m0001", summary: "Safe retained fixture summary." }] }),
     } }] } : { role: "assistant", content: "Fixture complete" }
     response.writeHead(200, { "content-type": "text/event-stream" })
     response.end([
@@ -36,7 +40,7 @@ test("V2 keeps compression across reverts, restarts and remapped session forks",
   await writeFile(path.join(root, "config/opencode/opencode.jsonc"), JSON.stringify({
     providers: { fixture: { package: "@opencode/ai/providers/openai/chat", settings: { baseURL: `http://127.0.0.1:${endpoint.address().port}/v1`, apiKey: "fixture" }, models: { model: { limit: { context: 400000, input: 200000, output: 8192 } } } } },
     model: "fixture/model",
-    plugins: [{ package: path.relative(path.join(root, "config/opencode"), process.env.DCP_PLUGIN_SOURCE ?? path.join(repo, "dist")), options: { maxContextLimit: "1%" } }, "../../no-title"],
+    plugins: ["../../no-title", { package: path.relative(path.join(root, "config/opencode"), process.env.DCP_PLUGIN_SOURCE ?? path.join(repo, "dist")), options: { maxContextLimit: "1%" } }],
     compaction: { auto: false },
     permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "prune", resource: "*", effect: "allow" }],
   }))
@@ -118,7 +122,13 @@ test("V2 keeps compression across reverts, restarts and remapped session forks",
     await prompt("Fixture after restart")
     assert.ok(!JSON.stringify(calls.at(-1).messages).includes("Fixture old history"))
     assert.ok(summaryPosition(calls.at(-1).messages) >= 0)
+    // An instruction update emits an id-less system message. Fold it into
+    // the summary: ID-only inheritance passes simpler fixtures but loses this.
+    await api(`experimental/${route}/instructions/entries/fixture`, { value: "Keep fixture instructions" }, "PUT")
+    foldNext = true
+    await prompt("Fixture system update turn")
     const parentHistory = (await api(`${route}/context`)).data
+    assert.ok(parentHistory.some((item) => item.type === "system"), "fixture must cover positional system history")
     const fork = (await api(`${route}/fork`, {})).data
     const forkRoute = `session/${fork.id}`
     const forkHistory = (await api(`${forkRoute}/context`)).data
@@ -129,12 +139,15 @@ test("V2 keeps compression across reverts, restarts and remapped session forks",
     await api(`${forkRoute}/prompt`, { text: "Fixture fork continuation", resume: true })
     await api(`experimental/${forkRoute}/wait`, {})
     assert.ok(!JSON.stringify(calls.at(-1).messages).includes("Fixture old history"), "fork must inherit compressed coverage with remapped IDs")
+    assert.match(JSON.stringify(calls.at(-1).messages), /<dcp-message-id>b2<\/dcp-message-id>/,
+      "fork must keep the latest whole summary, not fall back to its older consumed child")
     assert.ok(summaryPosition(calls.at(-1).messages) >= 0)
     assert.ok((await api(`${forkRoute}/context`)).data.some((item) => item.type === "user" && item.text === old))
     const nested = (await api(`${forkRoute}/fork`, {})).data
     await api(`session/${nested.id}/prompt`, { text: "Fixture nested fork", resume: true })
     await api(`experimental/session/${nested.id}/wait`, {})
     assert.ok(!JSON.stringify(calls.at(-1).messages).includes("Fixture old history"))
+    assert.match(JSON.stringify(calls.at(-1).messages), /<dcp-message-id>b2<\/dcp-message-id>/)
     assert.ok(summaryPosition(calls.at(-1).messages) >= 0)
     assert.deepEqual((await api(`${route}/context`)).data, parentHistory, "fork pruning must not mutate parent history")
     console.log(JSON.stringify({ root, providerRequests: calls.length, summaryPosition: summaryPosition(after), rawHistoryPreserved: true, restartPassed: true, forkPassed: true, nestedForkPassed: true }))

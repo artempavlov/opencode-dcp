@@ -228,7 +228,7 @@ export default Plugin.define({
       const typed = event as unknown as SessionContextEvent;
       // Fail closed if fork recovery cannot be validated: never silently send
       // the uncompressed history just because an ancestor lookup failed.
-      await prepareFork(typed.sessionID);
+      await prepareFork(typed.sessionID, typed.messages);
       if (typed.model)
         lastModel.set(typed.sessionID, { providerID: typed.model.providerID, id: typed.model.id });
       await handleContext(typed);
