@@ -55,7 +55,7 @@ test("installer accepts a recognized earlier release without relaxing fingerprin
   await cp(path.join(root, "dcp"), path.join(staging, "dcp"), { recursive: true })
   await cp(path.join(root, "install.ts"), path.join(staging, "install.ts"))
   const hashes: Record<string, string[]> = {}
-  for (const name of ["vendor/index.js", "README.md", "package.json"]) {
+  for (const name of ["vendor/index.js", "tui.tsx", "README.md", "package.json"]) {
     const old = `Recognized fixture version: ${name}`
     await writeFile(path.join(target, name), old)
     hashes[name] = ["another-known-version", createHash("sha256").update(old).digest("hex")]

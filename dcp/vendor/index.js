@@ -328,7 +328,7 @@ function countTokens(text) {
 }
 
 // lib/tui-bridge.ts
-import { mkdirSync, readdirSync, renameSync, writeFileSync } from "fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import os from "os";
 import path from "path";
 var TUI_STATS_KEY = "plugin.opencode.dcp.tui.stats";
@@ -521,13 +521,21 @@ function resolveTuiStateDirs(stateRoot) {
   }
   return targets;
 }
-function writeTuiStats(snapshot, stateRoot) {
-  const payload = JSON.stringify(snapshot);
+function writeTuiStats(input, stateRoot) {
   for (const dir of resolveTuiStateDirs(stateRoot)) {
     const finalPath = path.join(dir, `${TUI_STATS_KEY}.json`);
     const tmpPath = `${finalPath}.tmp-${process.pid}`;
     try {
-      writeFileSync(tmpPath, payload, "utf8");
+      // Plugin instances for different locations share this file. Read and
+      // update it synchronously so their hooks cannot interleave on the server.
+      let previous;
+      try {
+        const stored = JSON.parse(readFileSync(finalPath, "utf8"));
+        if (stored?.version === 1 && asRecord(stored.sessions)) previous = stored;
+      } catch {
+      }
+      const next = buildStatsSnapshot(previous, input);
+      writeFileSync(tmpPath, JSON.stringify(next), "utf8");
       renameSync(tmpPath, finalPath);
     } catch {
     }
@@ -2334,15 +2342,12 @@ var index_default = Plugin.define({
       return contextLimits.get(key);
     };
     const lastModel = /* @__PURE__ */ new Map();
-    let statsSnapshot;
     const publishStats = config.tui.enabled ? (input) => {
       const runtime = store.peek(input.sessionId);
-      const next = buildStatsSnapshot(statsSnapshot, {
+      writeTuiStats({
         ...input,
         recentCompressions: runtime?.state.stats.recentCompressions
       });
-      statsSnapshot = next;
-      writeTuiStats(next);
     } : void 0;
     const recordCompression = publishStats ? (input) => {
       const runtime = store.peek(input.sessionId);

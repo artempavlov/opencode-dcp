@@ -211,20 +211,23 @@ export default Plugin.define({
       const [flashed, setFlashed] = createSignal(false)
       const visible = () => cardPinned() || flashed()
 
-      // Flash only on arrivals: the first observation of a session (TUI open,
-      // session switch) is a baseline, so stale history never pops the card.
-      // A compression that lands while the card is mounted — the prune tool
-      // just returned — starts the auto-hide timer.
-      createEffect((previous: { sessionID: string; at?: number } | undefined) => {
+      // Keep a high-water mark when a snapshot briefly goes missing or rolls
+      // back. Unrelated stats updates must not cancel the auto-hide timer.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      onCleanup(() => clearTimeout(timer))
+      createEffect((previous: { sessionID: string; at: number } | undefined) => {
+        const sessionID = props.sessionID
         const at = latest()?.at
-        if (previous && previous.sessionID !== props.sessionID) {
+        if (previous?.sessionID !== sessionID) {
+          clearTimeout(timer)
           setFlashed(false)
-        } else if (previous && at && at > (previous.at ?? 0)) {
-          setFlashed(true)
-          const timer = setTimeout(() => setFlashed(false), ttlMs)
-          onCleanup(() => clearTimeout(timer))
+          return { sessionID, at: Math.max(at ?? 0, Date.now()) }
         }
-        return { sessionID: props.sessionID, at }
+        if (at === undefined || at <= previous.at) return previous
+        clearTimeout(timer)
+        setFlashed(true)
+        timer = setTimeout(() => setFlashed(false), ttlMs)
+        return { sessionID, at }
       })
 
       // Context usage from the same source the sidebar's Context section

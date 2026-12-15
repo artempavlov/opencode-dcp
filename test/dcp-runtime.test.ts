@@ -34,6 +34,8 @@ test("official V2 dispatches a fixed DCP summary before appended turns", async (
     permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "prune", resource: "*", effect: "allow" }],
   }))
   const env = { ...process.env, XDG_CONFIG_HOME: path.join(root, "config"), XDG_DATA_HOME: path.join(root, "data"), XDG_CACHE_HOME: path.join(root, "cache"), XDG_STATE_HOME: path.join(root, "state"), TMPDIR: root, OPENCODE_PASSWORD: "fixture", OPENCODE_DISABLE_PROJECT_CONFIG: "1" }
+  const tuiDir = path.join(env.XDG_STATE_HOME, "opencode/latest/tui")
+  await mkdir(tuiDir, { recursive: true })
   for (const key of ["OPENCODE_CONFIG", "OPENCODE_CONFIG_CONTENT", "OPENCODE_CONFIG_DIR", "OPENCODE_DB", "OPENCODE_SERVER", "OPENCODE_PURE"]) delete env[key as keyof typeof env]
   const child = Bun.spawn([process.env.OPENCODE_V2_BINARY ?? `${process.env.HOME}/.local/lib/opencode-v2/2.2.5/opencode`, "serve", "--hostname", "127.0.0.1", "--port", "0"], { cwd: root, env, stdout: "pipe", stderr: "pipe" })
   let stderr = ""
@@ -73,6 +75,19 @@ test("official V2 dispatches a fixed DCP summary before appended turns", async (
     expect(calls[3]!.messages.slice(0, calls[2]!.messages.length)).toEqual(calls[2]!.messages)
     const history = await client.session.context({ sessionID: session.id })
     expect(history.some((m) => m.type === "user" && m.text === oldText)).toBe(true)
+
+    const stats = Bun.file(path.join(tuiDir, "plugin.opencode.dcp.tui.stats.json"))
+    const before = (await stats.json()).sessions[session.id]
+    expect(before.recentCompressions).toHaveLength(1)
+    // A second location loads its own DCP instance and writes to the same TUI store.
+    const otherDir = path.join(root, "other")
+    await mkdir(otherDir)
+    const other = await client.session.create({ location: { directory: otherDir } })
+    await client.session.prompt({ sessionID: other.id, text: "Unrelated fixture turn", resume: true })
+    await client.experimental.session.wait({ sessionID: other.id })
+    const after = (await stats.json()).sessions
+    expect(after[other.id].lastDispatch).toBeDefined()
+    expect(after[session.id]).toEqual(before)
   } catch (error) {
     console.error(stderr.slice(-6000))
     const log = Bun.file(path.join(root, "data/opencode/log/opencode.log"))
