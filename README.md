@@ -147,6 +147,7 @@ All optional (defaults shown):
   "allowSubAgents": false,          // run inside sub-agent sessions
   "maxContextLimit": "60%",         // absolute tokens, or "NN%" of the model window
   "hardContextLimit": false,        // optional higher limit, e.g. "80%"
+  // "hardPruneTarget": "60%",      // optional: enable hard-only mode with a separate unlock target
   "hardPruneAttempts": 3,           // total attempts per required prune, including the first
   "nudgeFrequency": 5,              // min messages between nudges
   "iterationNudgeThreshold": 0,     // messages since last user turn before an iteration nudge (0 = off)
@@ -165,11 +166,26 @@ permission rules (`{ "action": "prune", "effect": "allow" }`).
 
 ### Hard pruning
 
-Set `hardContextLimit` (e.g. `"80%"`) in the plugin options to enable a
-second threshold. It must be higher than `maxContextLimit` and lower than the
-model's input window. At the hard threshold, only `prune` is available. Normal
-tools return when DCP estimates that the context is at or below
-`maxContextLimit`, even if that takes several prunes.
+To keep the soft reminder and add a hard threshold, set `hardContextLimit`
+(e.g. `"80%"`) in the plugin options. It must be higher than `maxContextLimit`
+and lower than the model's input window. At the hard threshold, only `prune`
+is available. Normal tools return when DCP estimates that the context is at
+or below `maxContextLimit`, even if that takes several prunes.
+
+For **hard-only mode**, set `hardPruneTarget` alongside `hardContextLimit`:
+
+```json
+{
+  "hardContextLimit": "85%",
+  "hardPruneTarget": "70%"
+}
+```
+
+In this mode there is no soft context reminder, and `maxContextLimit` is not
+used. Locking starts at 85%; normal tools return at 70% or below. Both options
+accept token counts or percentages of the model's input window. The target
+must be positive and strictly lower than the hard threshold. Omit
+`hardPruneTarget` to keep the soft-reminder mode.
 
 A response without a `prune` call is discarded and retried without adding a
 user turn. `hardPruneAttempts` is 1–11 and defaults to 3, including the first

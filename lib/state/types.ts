@@ -64,7 +64,7 @@ export interface SessionState {
   pruneSeq: number
   /** Highest `pruneSeq` already acknowledged by a dispatched reminder. */
   pruneAckSeq: number
-  /** Sticky hard-prune gate; released only below the soft budget. */
+  /** Sticky hard-prune gate; released at or below the configured unlock target. */
   hardPruneLocked?: boolean
   stats: SessionStats
   updatedAt: number

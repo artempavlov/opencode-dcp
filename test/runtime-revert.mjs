@@ -8,7 +8,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 
 // Opt-in integration test: real V2 runtime, isolated data, local fake provider.
-for (const [name, attempts] of [["revert and fork", undefined], ["hard pruning", 3], ["hard pruning with one attempt", 1]]) test(`V2 ${name}`, { timeout: 90000 }, async () => {
+for (const [name, attempts, hardOnly] of [["revert and fork", undefined], ["hard pruning", 3], ["hard pruning with one attempt", 1], ["hard-only pruning with a separate target", 3, true]]) test(`V2 ${name}`, { timeout: 90000 }, async () => {
   const repo = fileURLToPath(new URL("../", import.meta.url))
   await mkdir(path.join(repo, ".tmp"), { recursive: true })
   const root = await mkdtemp(path.join(repo, ".tmp/runtime-revert-"))
@@ -41,7 +41,7 @@ for (const [name, attempts] of [["revert and fork", undefined], ["hard pruning",
   await writeFile(path.join(root, "config/opencode/opencode.jsonc"), JSON.stringify({
     providers: { fixture: { package: "@opencode/ai/providers/openai/chat", settings: { baseURL: `http://127.0.0.1:${endpoint.address().port}/v1`, apiKey: "fixture" }, models: { model: { limit: { context: 400000, input: 200000, output: 8192 } } } } },
     model: "fixture/model",
-    plugins: ["../../no-title", { package: path.relative(path.join(root, "config/opencode"), process.env.DCP_PLUGIN_SOURCE ?? path.join(repo, "dist")), options: { maxContextLimit: "1%", ...(attempts && { hardContextLimit: 10000 }), ...(attempts === 1 && { hardPruneAttempts: 1 }) } }],
+    plugins: ["../../no-title", { package: path.relative(path.join(root, "config/opencode"), process.env.DCP_PLUGIN_SOURCE ?? path.join(repo, "dist")), options: { maxContextLimit: hardOnly ? 1 : "1%", ...(attempts && { hardContextLimit: 10000 }), ...(hardOnly && { hardPruneTarget: "1%" }), ...(attempts === 1 && { hardPruneAttempts: 1 }) } }],
     compaction: { auto: false },
     permissions: [{ action: "*", resource: "*", effect: "deny" }, { action: "prune", resource: "*", effect: "allow" }, { action: "probe", resource: "*", effect: "allow" }],
   }))
@@ -97,6 +97,8 @@ for (const [name, attempts] of [["revert and fork", undefined], ["hard pruning",
       reply = () => plain
       await prompt("Older fixture ".repeat(1800))
       assert.ok(toolNames(calls[0]).includes("probe"), "the soft limit only warns")
+      assert.equal(JSON.stringify(calls[0].messages).includes(" - prune now."), !hardOnly,
+        "only the dual-threshold mode warns below the hard trigger")
       await prompt("Newer fixture ".repeat(1800))
       assert.equal(calls.length, attempts + 1, "attempts include the initial locked request")
       for (const call of calls.slice(1)) assert.deepEqual(toolNames(call), ["prune"])
@@ -125,6 +127,7 @@ for (const [name, attempts] of [["revert and fork", undefined], ["hard pruning",
       assert.deepEqual(calls.slice(before, -1).map(toolNames), Array.from({ length: attempts > 1 ? 3 : 2 }, () => ["prune"]),
         "both the retry and the dispatch between thresholds remain locked")
       assert.ok(toolNames(calls.at(-1)).includes("probe"), "ordinary tools return after reaching the soft limit")
+      if (hardOnly) assert.match(JSON.stringify(calls.at(-1).messages), /Hard pruning is not required/)
       return
     }
     const old = "Fixture old history".repeat(650)

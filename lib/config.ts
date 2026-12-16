@@ -17,6 +17,8 @@ export interface DcpOptions {
   maxContextLimit: LimitValue;
   /** Optional second threshold; false leaves hard pruning disabled. */
   hardContextLimit: LimitValue | false;
+  /** When set, use only the hard trigger and unlock at this separate target. */
+  hardPruneTarget?: LimitValue;
   /** Total attempts per required prune, including the initial request. */
   hardPruneAttempts: number;
   /** Rate limiter: minimum transcript messages between two context nudges. */
@@ -106,6 +108,7 @@ export function resolveOptions(
     "allowSubAgents",
     "maxContextLimit",
     "hardContextLimit",
+    "hardPruneTarget",
     "hardPruneAttempts",
     "nudgeFrequency",
     "iterationNudgeThreshold",
@@ -133,6 +136,17 @@ export function resolveOptions(
   if (input.hardContextLimit !== undefined && input.hardContextLimit !== false && !isLimitShape(input.hardContextLimit)) {
     warn('option "hardContextLimit" must be a positive token limit, percentage, or false');
   }
+  const hardContextLimit = isLimitShape(input.hardContextLimit) ? input.hardContextLimit : false;
+  let hardPruneTarget: LimitValue | undefined;
+  if (input.hardPruneTarget !== undefined) {
+    if (!isLimitShape(input.hardPruneTarget) || !(Number.parseFloat(String(input.hardPruneTarget)) > 0)) {
+      warn('option "hardPruneTarget" must be a positive token limit or percentage; ignored');
+    } else if (hardContextLimit === false) {
+      warn('option "hardPruneTarget" requires "hardContextLimit"; ignored');
+    } else {
+      hardPruneTarget = input.hardPruneTarget;
+    }
+  }
   const attempts = input.hardPruneAttempts;
   if (attempts !== undefined && !(typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 && attempts <= 11)) {
     warn('option "hardPruneAttempts" must be an integer from 1 to 11; default 3 used');
@@ -148,7 +162,8 @@ export function resolveOptions(
     allowSubAgents:
       typeof input.allowSubAgents === "boolean" ? input.allowSubAgents : DEFAULTS.allowSubAgents,
     maxContextLimit: mergeLimit(input.maxContextLimit, DEFAULTS.maxContextLimit),
-    hardContextLimit: isLimitShape(input.hardContextLimit) ? input.hardContextLimit : false,
+    hardContextLimit,
+    hardPruneTarget,
     hardPruneAttempts: typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 && attempts <= 11
       ? attempts : DEFAULTS.hardPruneAttempts,
     nudgeFrequency:
@@ -193,4 +208,8 @@ export function resolveLimit(value: LimitValue, contextWindow: number): number {
   // Bare numeric string ("70000") is absolute tokens, not a percentage.
   const tokens = Number.parseFloat(value);
   return Number.isFinite(tokens) ? Math.round(tokens) : contextWindow;
+}
+
+export function resolveHardPruneTarget(config: DcpOptions, window: number): number {
+  return resolveLimit(config.hardPruneTarget ?? config.maxContextLimit, window);
 }

@@ -58,8 +58,9 @@ Publishing is npm OIDC trusted publishing (no `NPM_TOKEN` secret); auth/provenan
   covered message, not after every newly appended turn.
 - Model pressure uses the smaller positive finite context/input ceiling and a
   60% default budget. Preserve these local fixes when updating upstream.
-- Optional hard pruning persists a per-session lock until usage falls to the
-  soft limit. `lib/hard-prune.ts` discards no-prune responses before assistant
+- Optional hard pruning persists a per-session lock until usage reaches the
+  unlock target: the soft limit by default, or `hardPruneTarget` in hard-only
+  mode (no soft context nudges). `lib/hard-prune.ts` discards no-prune responses before assistant
   output is recorded and lets Core retry the same step; do not queue synthetic
   user turns for retries or change the global tool registry to enforce the lock.
 - Put active boundary IDs in existing tail reminders, not in cached prefixes.

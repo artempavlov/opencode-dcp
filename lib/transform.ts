@@ -1,4 +1,4 @@
-import { resolveLimit, type DcpOptions } from "./config";
+import { resolveHardPruneTarget, resolveLimit, type DcpOptions } from "./config";
 import type { Logger } from "./logger";
 import {
   maybeContextNudge,
@@ -14,7 +14,7 @@ import {
   pruneToolOutputs,
 } from "./prune";
 import { createSyntheticBlockMessage } from "./transcript/edit";
-import { budgetClause, contextUsage, FALLBACK_CONTEXT_WINDOW } from "./constants";
+import { contextUsage, FALLBACK_CONTEXT_WINDOW } from "./constants";
 import { PRUNE_TOOL_NAME } from "./prune-tool";
 import { formatBlockRef, type RefRegistry } from "./refs";
 import type { TranscriptMirror } from "./transcript/mirror";
@@ -367,13 +367,15 @@ async function injectNudges(
   // The window is always defined: an unlisted/limit-less model falls back to
   // the default, so every reminder can name both denominators.
   const window = modelContextLimit ?? FALLBACK_CONTEXT_WINDOW;
-  const soft = resolveLimit(deps.config.maxContextLimit, window);
+  const target = resolveHardPruneTarget(deps.config, window);
   const hard = deps.config.hardContextLimit === false ? undefined : resolveLimit(deps.config.hardContextLimit, window);
-  if (hard !== undefined && !(soft > 0 && soft < hard && hard < window)) {
-    throw new Error(`DCP requires 0 < maxContextLimit (${soft}) < hardContextLimit (${hard}) < model input window (${window}).`);
+  const targetName = deps.config.hardPruneTarget === undefined ? "maxContextLimit" : "hardPruneTarget";
+  if (hard !== undefined && !(target > 0 && target < hard && hard < window)) {
+    throw new Error(`DCP requires 0 < ${targetName} (${target}) < hardContextLimit (${hard}) < model input window (${window}).`);
   }
-  const locked = hard !== undefined && (state.hardPruneLocked ? usageTokens > soft : usageTokens >= hard);
-  if (locked !== (state.hardPruneLocked === true)) {
+  const wasLocked = state.hardPruneLocked === true;
+  const locked = hard !== undefined && (wasLocked ? usageTokens > target : usageTokens >= hard);
+  if (locked !== wasLocked) {
     state.hardPruneLocked = locked;
     await deps.store.persist(event.sessionID);
   }
@@ -389,7 +391,7 @@ async function injectNudges(
       throw new Error("DCP hard pruning stopped: prune failed. Fix the reported error or use OpenCode compaction to recover.");
     }
     for (const name of Object.keys(event.tools)) if (name !== PRUNE_TOOL_NAME) delete event.tools[name];
-    reminders.push(`<dcp-system-reminder>Required pruning: context is ${contextUsage(usageTokens, window)}${budgetClause(usageTokens, soft)}. Call only prune until the context is ${soft} tokens or less. Do not answer or continue the task until the lock is released.</dcp-system-reminder>`);
+    reminders.push(`<dcp-system-reminder>Required pruning: context is ${contextUsage(usageTokens, window)}. Call only prune until the context is ${target} tokens or less. Do not answer or continue the task until the lock is released.</dcp-system-reminder>`);
   }
 
   // A completed prune answers its own pressure reminder on this dispatch -
@@ -402,6 +404,8 @@ async function injectNudges(
     messageCount,
     blockRef: lastCompression ? formatBlockRef(lastCompression.blockId) : undefined,
     messagesCovered: lastCompression?.messagesCovered,
+    hardPrune: hard !== undefined && (wasLocked || locked || deps.config.hardPruneTarget !== undefined)
+      ? { target, locked } : undefined,
   });
   if (ack) {
     // The ack supersedes this dispatch's nudge: it carries the current number

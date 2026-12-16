@@ -1,5 +1,5 @@
 import type { DcpOptions } from "./config";
-import { NUDGE_ANCHOR_CAP } from "./constants"
+import { contextUsage, NUDGE_ANCHOR_CAP, tokenLabel } from "./constants"
 import { resolveLimit } from "./config";
 import { CONTEXT_LIMIT_NUDGE, ITERATION_NUDGE, POST_PRUNE_ACK, PRUNE_REQUEST_PREFIX } from "./prompts"
 import type { WireMessage } from "./types"
@@ -157,6 +157,7 @@ export function maybeContextNudge(input: {
   messageCount: number
 }): string | undefined {
   const { state, config, messageCount } = input
+  if (config.hardPruneTarget !== undefined) return undefined
   const budget = resolveLimit(config.maxContextLimit, input.modelContextLimit)
   if (budget <= 0 || input.usageTokens <= 0) return undefined
 
@@ -195,6 +196,7 @@ export function maybePruneAck(input: {
   blockRef?: string
   /** Messages the last compression covered; 0 means a pure re-summarize. */
   messagesCovered?: number
+  hardPrune?: { target: number; locked: boolean }
 }): string | undefined {
   const { state, config } = input
   if (state.pruneSeq <= state.pruneAckSeq) return undefined
@@ -203,6 +205,12 @@ export function maybePruneAck(input: {
   state.pruneAckSeq = state.pruneSeq
   pushAnchor(state, input.messageCount)
 
+  if (input.hardPrune) {
+    const { locked, target } = input.hardPrune
+    return `<dcp-system-reminder>Prune applied${input.blockRef ? ` (${input.blockRef})` : ""}: context re-measured at ${contextUsage(input.usageTokens, input.modelContextLimit)}. ${locked
+      ? `Hard pruning is still required until the context reaches ${tokenLabel(target)} tokens or less.`
+      : "Hard pruning is not required. Continue with the current task."}</dcp-system-reminder>`
+  }
   const budget = resolveLimit(config.maxContextLimit, input.modelContextLimit)
   if (budget <= 0) return undefined
   return POST_PRUNE_ACK(

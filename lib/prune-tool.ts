@@ -1,4 +1,4 @@
-import { resolveLimit, type DcpOptions } from "./config";
+import { resolveHardPruneTarget, resolveLimit, type DcpOptions } from "./config";
 import {
   budgetClause,
   contextUsage,
@@ -484,8 +484,15 @@ async function runPrune(deps: PruneDeps, input: unknown, context: PruneToolConte
   // Same spellings as the pressure reminder (`contextUsage` / `budgetClause`),
   // so this result can never contradict the nudge the model just acted on -
   // naming the window first and the budget as a trailing threshold.
-  const usageNote =
-    postPruneUsage > 0 && budget > 0
+  const hardTarget = resolveHardPruneTarget(deps.config, window);
+  const hardLocked = runtime.state.hardPruneLocked && deps.config.hardContextLimit !== false;
+  const usageNote = hardLocked
+    ? ` Context is estimated at ${contextUsage(postPruneUsage, window)}. ${postPruneUsage > hardTarget
+        ? `Hard pruning is still required until the context reaches ${tokenLabel(hardTarget)} tokens or less.`
+        : "The target appears reached; the next dispatch will re-check before unlocking."}`
+    : deps.config.hardPruneTarget !== undefined
+      ? ` Context is estimated at ${contextUsage(postPruneUsage, window)}.`
+    : postPruneUsage > 0 && budget > 0
       ? ` Context is now ${contextUsage(postPruneUsage, window)}${budgetClause(postPruneUsage, budget)}. ${
           postPruneUsage < budget
             ? "No further pruning needed - continue with the current task."

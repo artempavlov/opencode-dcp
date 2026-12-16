@@ -3,6 +3,17 @@ import { test } from "node:test";
 import type { Plugin } from "@opencode/plugin";
 import type { SessionHooks } from "@opencode/plugin/promise/session";
 import { registerHardPrune } from "../lib/hard-prune";
+import { resolveHardPruneTarget, resolveOptions } from "../lib/config";
+
+test("the separate hard-prune target is opt-in and requires a hard limit", () => {
+  const warnings: string[] = [];
+  const options = (input: Parameters<typeof resolveOptions>[0]) => resolveOptions(input, (text) => warnings.push(text));
+  assert.equal(resolveHardPruneTarget(options({ maxContextLimit: "75%", hardContextLimit: "85%" }), 100_000), 75_000);
+  assert.equal(resolveHardPruneTarget(options({ maxContextLimit: "75%", hardContextLimit: "85%", hardPruneTarget: 60_000 }), 100_000), 60_000);
+  assert.equal(options({ hardPruneTarget: "65%" }).hardPruneTarget, undefined);
+  assert.equal(options({ hardContextLimit: "85%", hardPruneTarget: "0%" }).hardPruneTarget, undefined);
+  assert.deepEqual(warnings.map((text) => text.match(/requires|positive/)?.[0]), ["requires", "positive"]);
+});
 
 async function fixture() {
   const hooks = new Map<keyof SessionHooks, (event: never) => void | Promise<void>>();
