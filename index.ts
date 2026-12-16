@@ -8,6 +8,7 @@ import {
   type PruneToolEditor,
 } from "./lib/prune-tool";
 import { resolveOptions } from "./lib/config";
+import { registerHardPrune } from "./lib/hard-prune";
 import { effectiveContextLimit } from "./lib/constants";
 import { createForkPreparation, type ForkInfo, type StoredMessage } from "./lib/fork";
 import { registerCommands } from "./lib/commands";
@@ -62,6 +63,9 @@ export default Plugin.define({
     const store = new StateStore(ctx.storage);
     const mirror = new TranscriptMirror();
     const usage = new UsageTracker();
+    if (config.hardContextLimit !== false) {
+      await registerHardPrune(ctx, (id) => store.peek(id)?.state.hardPruneLocked === true, config.hardPruneAttempts);
+    }
 
     // Model context-window cache (provider/model -> tokens).
     //

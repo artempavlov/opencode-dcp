@@ -15,6 +15,10 @@ export interface DcpOptions {
    * the model context window.
    */
   maxContextLimit: LimitValue;
+  /** Optional second threshold; false leaves hard pruning disabled. */
+  hardContextLimit: LimitValue | false;
+  /** Total attempts per required prune, including the initial request. */
+  hardPruneAttempts: number;
   /** Rate limiter: minimum transcript messages between two context nudges. */
   nudgeFrequency: number;
   /** Inject an iteration nudge after this many messages since the last user turn (0 disables). */
@@ -50,6 +54,8 @@ const DEFAULTS: DcpOptions = {
   debug: false,
   allowSubAgents: false,
   maxContextLimit: "60%",
+  hardContextLimit: false,
+  hardPruneAttempts: 3,
   nudgeFrequency: 5,
   iterationNudgeThreshold: 0,
   protectedTools: [],
@@ -99,6 +105,8 @@ export function resolveOptions(
     "debug",
     "allowSubAgents",
     "maxContextLimit",
+    "hardContextLimit",
+    "hardPruneAttempts",
     "nudgeFrequency",
     "iterationNudgeThreshold",
     "protectedTools",
@@ -122,6 +130,13 @@ export function resolveOptions(
         `invalid value ${JSON.stringify(input.maxContextLimit)} ignored, default ${JSON.stringify(DEFAULTS.maxContextLimit)} used`,
     );
   }
+  if (input.hardContextLimit !== undefined && input.hardContextLimit !== false && !isLimitShape(input.hardContextLimit)) {
+    warn('option "hardContextLimit" must be a positive token limit, percentage, or false');
+  }
+  const attempts = input.hardPruneAttempts;
+  if (attempts !== undefined && !(typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 && attempts <= 11)) {
+    warn('option "hardPruneAttempts" must be an integer from 1 to 11; default 3 used');
+  }
   const tuiInput = (typeof input.tui === "object" && input.tui !== null ? input.tui : {}) as Record<
     string,
     unknown
@@ -133,6 +148,9 @@ export function resolveOptions(
     allowSubAgents:
       typeof input.allowSubAgents === "boolean" ? input.allowSubAgents : DEFAULTS.allowSubAgents,
     maxContextLimit: mergeLimit(input.maxContextLimit, DEFAULTS.maxContextLimit),
+    hardContextLimit: isLimitShape(input.hardContextLimit) ? input.hardContextLimit : false,
+    hardPruneAttempts: typeof attempts === "number" && Number.isInteger(attempts) && attempts >= 1 && attempts <= 11
+      ? attempts : DEFAULTS.hardPruneAttempts,
     nudgeFrequency:
       typeof input.nudgeFrequency === "number" && input.nudgeFrequency >= 1
         ? Math.floor(input.nudgeFrequency)

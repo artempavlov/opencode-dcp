@@ -145,7 +145,9 @@ All optional (defaults shown):
   "enabled": true,
   "debug": false,
   "allowSubAgents": false,          // run inside sub-agent sessions
-  "maxContextLimit": 70000,         // absolute tokens, or "NN%" of the model window
+  "maxContextLimit": "60%",         // absolute tokens, or "NN%" of the model window
+  "hardContextLimit": false,        // optional higher limit, e.g. "80%"
+  "hardPruneAttempts": 3,           // total attempts per required prune, including the first
   "nudgeFrequency": 5,              // min messages between nudges
   "iterationNudgeThreshold": 0,     // messages since last user turn before an iteration nudge (0 = off)
   "protectedTools": [],             // globs never auto-pruned ("mcp*")
@@ -160,6 +162,22 @@ All optional (defaults shown):
 
 Permissions: the tool's permission action is `prune`; gate it with normal V2
 permission rules (`{ "action": "prune", "effect": "allow" }`).
+
+### Hard pruning
+
+Set `hardContextLimit` (e.g. `"80%"`) in the plugin options to enable a
+second threshold. It must be higher than `maxContextLimit` and lower than the
+model's input window. At the hard threshold, only `prune` is available. Normal
+tools return when DCP estimates that the context is at or below
+`maxContextLimit`, even if that takes several prunes.
+
+A response without a `prune` call is discarded and retried without adding a
+user turn. `hardPruneAttempts` is 1–11 and defaults to 3, including the first
+request. If attempts run out, or `prune` fails, the turn stops without unlocking.
+You can try another turn or use OpenCode's built-in compaction to recover.
+The response guard recognizes OpenAI Chat Completions/Responses, Anthropic
+Messages and Gemini tool calls over native HTTP, and OpenAI Responses over
+WebSocket. Other response formats may not be recognized in hard mode.
 
 ## License
 

@@ -1,4 +1,4 @@
-import type { DcpOptions } from "./config";
+import { resolveLimit, type DcpOptions } from "./config";
 import type { Logger } from "./logger";
 import {
   maybeContextNudge,
@@ -14,7 +14,7 @@ import {
   pruneToolOutputs,
 } from "./prune";
 import { createSyntheticBlockMessage } from "./transcript/edit";
-import { FALLBACK_CONTEXT_WINDOW } from "./constants";
+import { budgetClause, contextUsage, FALLBACK_CONTEXT_WINDOW } from "./constants";
 import { PRUNE_TOOL_NAME } from "./prune-tool";
 import { formatBlockRef, type RefRegistry } from "./refs";
 import type { TranscriptMirror } from "./transcript/mirror";
@@ -235,6 +235,8 @@ export function createContextHook(deps: TransformDeps) {
         contextLimit: modelContextLimit,
       });
     } catch (error) {
+      // Do not fall back to ordinary work when hard enforcement cannot run.
+      if (deps.config.hardContextLimit !== false) throw error;
       // A failing hook fails the dispatch - never let DCP break a request.
       deps.logger.warn("context transform failed; passing unmodified context", {
         error: error instanceof Error ? error.message : String(error),
@@ -365,6 +367,30 @@ async function injectNudges(
   // The window is always defined: an unlisted/limit-less model falls back to
   // the default, so every reminder can name both denominators.
   const window = modelContextLimit ?? FALLBACK_CONTEXT_WINDOW;
+  const soft = resolveLimit(deps.config.maxContextLimit, window);
+  const hard = deps.config.hardContextLimit === false ? undefined : resolveLimit(deps.config.hardContextLimit, window);
+  if (hard !== undefined && !(soft > 0 && soft < hard && hard < window)) {
+    throw new Error(`DCP requires 0 < maxContextLimit (${soft}) < hardContextLimit (${hard}) < model input window (${window}).`);
+  }
+  const locked = hard !== undefined && (state.hardPruneLocked ? usageTokens > soft : usageTokens >= hard);
+  if (locked !== (state.hardPruneLocked === true)) {
+    state.hardPruneLocked = locked;
+    await deps.store.persist(event.sessionID);
+  }
+  if (locked) {
+    if (!event.tools || !Object.hasOwn(event.tools, PRUNE_TOOL_NAME)) {
+      throw new Error("DCP hard limit reached, but prune is not available. Check prune permissions and the OpenCode version.");
+    }
+    // A failed prune may leave the runner asking for another tool step. Stop
+    // rather than spin on invalid input; the next user turn can try again.
+    const tail = event.messages.at(-1);
+    if (tail?.role === "tool" && tail.content.some((part) =>
+      part.type === "tool-result" && part.name === PRUNE_TOOL_NAME && part.result.type === "error")) {
+      throw new Error("DCP hard pruning stopped: prune failed. Fix the reported error or use OpenCode compaction to recover.");
+    }
+    for (const name of Object.keys(event.tools)) if (name !== PRUNE_TOOL_NAME) delete event.tools[name];
+    reminders.push(`<dcp-system-reminder>Required pruning: context is ${contextUsage(usageTokens, window)}${budgetClause(usageTokens, soft)}. Call only prune until the context is ${soft} tokens or less. Do not answer or continue the task until the lock is released.</dcp-system-reminder>`);
+  }
 
   // A completed prune answers its own pressure reminder on this dispatch -
   // before any new nudge can fire off the pre-prune estimate.

@@ -64,6 +64,8 @@ export interface SessionState {
   pruneSeq: number
   /** Highest `pruneSeq` already acknowledged by a dispatched reminder. */
   pruneAckSeq: number
+  /** Sticky hard-prune gate; released only below the soft budget. */
+  hardPruneLocked?: boolean
   stats: SessionStats
   updatedAt: number
 }
@@ -115,6 +117,7 @@ export function hydrateSessionState(json: unknown, sessionId: string): SessionSt
   if (typeof raw.pruneAckSeq === "number" && Number.isFinite(raw.pruneAckSeq)) {
     base.pruneAckSeq = Math.max(0, Math.floor(raw.pruneAckSeq))
   }
+  if (raw.hardPruneLocked === true) base.hardPruneLocked = true
   if (raw.stats && typeof raw.stats === "object") {
     const stats = raw.stats as Record<string, unknown>
     if (typeof stats.totalPrunedTokens === "number") base.stats.totalPrunedTokens = stats.totalPrunedTokens
